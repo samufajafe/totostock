@@ -55,18 +55,32 @@ jobs:
           distribution: temurin
           java-version: 17
 
-      - uses: android-actions/setup-android@v3
-
+      # No usar android-actions/setup-android@v3: está roto en los runners
+      # actuales de GitHub ("Failed to find package 'tools'"). El runner
+      # ubuntu-latest ya trae el Android SDK preinstalado; solo faltan
+      # los paquetes concretos de este proyecto (compileSdk 37).
       - name: Instalar SDK 37, build-tools y NDK
         run: |
-          SDKMANAGER=$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager
-          yes | $SDKMANAGER --sdk_root=$ANDROID_SDK_ROOT --licenses >/dev/null 2>&1 || true
-          $SDKMANAGER --sdk_root=$ANDROID_SDK_ROOT \
+          export ANDROID_HOME="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          export ANDROID_SDK_ROOT="$ANDROID_HOME"
+          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "$SDKMANAGER" ]; then
+            FOUND="$(command -v sdkmanager || true)"
+            if [ -n "$FOUND" ]; then
+              SDKMANAGER="$FOUND"
+            fi
+          fi
+          echo "sdkmanager: $SDKMANAGER"
+          "$SDKMANAGER" --version
+          yes | "$SDKMANAGER" --sdk_root="$ANDROID_SDK_ROOT" --licenses >/dev/null 2>&1 || true
+          "$SDKMANAGER" --sdk_root="$ANDROID_SDK_ROOT" \
             "platforms;android-37" \
             "build-tools;37.0.0" \
             "platform-tools" \
             "ndk;27.1.12297006" \
             "cmake;3.22.1"
+          echo "ANDROID_HOME=$ANDROID_HOME" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$ANDROID_SDK_ROOT" >> "$GITHUB_ENV"
 
       - name: Instalar dependencias JS
         run: npm ci
@@ -101,6 +115,7 @@ jobs:
       - name: Compilar APK
         working-directory: android
         run: |
+          chmod +x gradlew
           if [ "$APK_MODE" = "release" ]; then
             ./gradlew assembleRelease --no-daemon -Dorg.gradle.jvmargs="-Xmx3g"
             echo "APK_PATH=android/app/build/outputs/apk/release/app-release.apk" >> "$GITHUB_ENV"
@@ -122,7 +137,8 @@ jobs:
           # Alternativa legacy: FIREBASE_TOKEN de `firebase login:ci --interactive`.
           FIREBASE_SERVICE_ACCOUNT_B64: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_B64 }}
           FIREBASE_TOKEN: ${{ secrets.FIREBASE_TOKEN }}
-          FIREBASE_APP_ID: ${{ vars.FIREBASE_APP_ID }}
+          # Preferir la variable; fallback al secreto por si está cargado ahí.
+          FIREBASE_APP_ID: ${{ vars.FIREBASE_APP_ID || secrets.FIREBASE_APP_ID }}
           TESTER_GROUP: ${{ vars.FIREBASE_TESTER_GROUP }}
           RELEASE_NOTES: ${{ inputs.release_notes || github.ref_name }}
         run: |
