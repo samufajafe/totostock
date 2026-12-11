@@ -1,0 +1,24 @@
+rules_version = '2';
+
+// Ciclo de Bicicletas — reglas iniciales del MVP de sincronización.
+//
+// Modelo: cada taller es un documento en /workshops/{workshopId} con las
+// subcolecciones products y movements. La app inicia sesión anónima, por eso
+// basta request.auth != null. La seguridad real entre talleres se refuerza
+// con autenticación por correo/cuentas en una fase posterior.
+//
+// Si publicas estas reglas tal cual, cualquier app con Firebase podría leer
+// o escribir cualquier taller conociendo su código. Para uso interno del
+// taller es aceptable en el MVP; no compartir el código del taller fuera del equipo.
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /workshops/{workshopId}/{document=**} {
+      allow read, write: if request.auth != null;
+    }
+
+    // Todo lo demás: denegado.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

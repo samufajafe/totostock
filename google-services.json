@@ -1,0 +1,24 @@
+{
+  "_comment": "PLACEHOLDER para que el prebuild local funcione. En GitHub Actions este archivo se reemplaza por el real desde el secret GOOGLE_SERVICES_JSON_B64 (descargado de Firebase Console). Si compilas localmente, reemplázalo por el archivo real de tu proyecto Firebase.",
+  "project_info": {
+    "project_number": "123456789012",
+    "project_id": "ciclo-inventario-placeholder",
+    "storage_bucket": "ciclo-inventario-placeholder.appspot.com"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:123456789012:android:0000000000000000000000",
+        "android_client_info": {
+          "package_name": "com.ciclobicicletas.inventario"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [{ "current_key": "PLACEHOLDER_REPLACE_IN_CI" }],
+      "services": {
+        "appinvite_service": { "other_platform_oauth_client": [] }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

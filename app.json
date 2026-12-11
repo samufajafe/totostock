@@ -1,15 +1,22 @@
 {
   "expo": {
-    "name": "InClicle",
-    "slug": "InClicle",
+    "name": "Ciclo de Bicicletas",
+    "slug": "ciclo-inventario",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
+    "scheme": "ciclo",
     "userInterfaceStyle": "light",
     "ios": {
-      "supportsTablet": true
+      "supportsTablet": true,
+      "bundleIdentifier": "com.ciclobicicletas.inventario"
     },
     "android": {
+      "googleServicesFile": "./google-services.json",
+      "package": "com.ciclobicicletas.inventario",
+      "permissions": [
+        "CAMERA"
+      ],
       "adaptiveIcon": {
         "backgroundColor": "#E6F4FE",
         "foregroundImage": "./assets/android-icon-foreground.png",
@@ -20,6 +27,21 @@
     },
     "web": {
       "favicon": "./assets/favicon.png"
-    }
+    },
+    "plugins": [
+      "expo-router",
+      "expo-sqlite",
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "Ciclo de Bicicletas necesita la cámara para escanear códigos de barras",
+          "recordAudioAndroid": false,
+          "barcodeScannerEnabled": true
+        }
+      ],
+      "expo-font",
+      "@react-native-firebase/app",
+      "@react-native-firebase/auth"
+    ]
   }
 }

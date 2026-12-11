@@ -1,0 +1,135 @@
+name: Build APK + Firebase
+
+# Compila el APK en un runner de GitHub y lo distribuye con Firebase App Distribution.
+# Disparo manual (Actions → Build APK + Firebase → Run workflow) o con tags v*.
+on:
+  workflow_dispatch:
+    inputs:
+      release_notes:
+        description: "Notas de la versión para Firebase App Distribution"
+        required: false
+        default: "Nueva versión de Ciclo de Bicicletas"
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-apk-firebase
+  cancel-in-progress: false
+
+jobs:
+  check:
+    name: Typecheck + Lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npx tsc --noEmit
+      - run: npx expo lint
+
+  build:
+    name: Compilar APK y distribuir en Firebase
+    needs: check
+    runs-on: ubuntu-latest
+    env:
+      KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+      KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+      KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: android-actions/setup-android@v3
+
+      - name: Instalar SDK 37, build-tools y NDK
+        run: |
+          SDKMANAGER=$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager
+          yes | $SDKMANAGER --sdk_root=$ANDROID_SDK_ROOT --licenses >/dev/null 2>&1 || true
+          $SDKMANAGER --sdk_root=$ANDROID_SDK_ROOT \
+            "platforms;android-37" \
+            "build-tools;37.0.0" \
+            "platform-tools" \
+            "ndk;27.1.12297006" \
+            "cmake;3.22.1"
+
+      - name: Instalar dependencias JS
+        run: npm ci
+
+      - name: Inyectar google-services.json real (secret)
+        env:
+          GOOGLE_SERVICES_JSON_B64: ${{ secrets.GOOGLE_SERVICES_JSON_B64 }}
+        run: |
+          if [ -z "$GOOGLE_SERVICES_JSON_B64" ]; then
+            echo "::error::Falta el secret GOOGLE_SERVICES_JSON_B64. Descarga google-services.json desde Firebase Console (app Android com.ciclobicicletas.inventario), codifícalo con: base64 -w0 google-services.json  y guárdalo como secret del repo."
+            exit 1
+          fi
+          echo "$GOOGLE_SERVICES_JSON_B64" | base64 -d > google-services.json
+          python3 -m json.tool google-services.json > /dev/null && echo "google-services.json válido"
+
+      - name: Generar proyecto Android (Expo prebuild)
+        run: npx expo prebuild --platform android --no-install
+
+      - name: Configurar firma release (si hay keystore en secrets)
+        env:
+          KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ] && [ -n "$KEYSTORE_PASSWORD" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > android/app/release.jks
+            python3 .github/scripts/configure-signing.py
+            echo "APK_MODE=release" >> "$GITHUB_ENV"
+          else
+            echo "::warning::Sin keystore en secrets: se compila APK debug (válido para pruebas; cada build tendrá firma distinta y pedirá desinstalar la anterior)."
+            echo "APK_MODE=debug" >> "$GITHUB_ENV"
+          fi
+
+      - name: Compilar APK
+        working-directory: android
+        run: |
+          if [ "$APK_MODE" = "release" ]; then
+            ./gradlew assembleRelease --no-daemon -Dorg.gradle.jvmargs="-Xmx3g"
+            echo "APK_PATH=android/app/build/outputs/apk/release/app-release.apk" >> "$GITHUB_ENV"
+          else
+            ./gradlew assembleDebug --no-daemon -Dorg.gradle.jvmargs="-Xmx3g"
+            echo "APK_PATH=android/app/build/outputs/apk/debug/app-debug.apk" >> "$GITHUB_ENV"
+          fi
+
+      - name: Guardar APK como artefacto del workflow
+        uses: actions/upload-artifact@v4
+        with:
+          name: ciclo-bicicletas-${{ github.ref_name }}
+          path: ${{ env.APK_PATH }}
+          if-no-files-found: error
+
+      - name: Distribuir con Firebase App Distribution
+        env:
+          FIREBASE_TOKEN: ${{ secrets.FIREBASE_TOKEN }}
+          FIREBASE_APP_ID: ${{ vars.FIREBASE_APP_ID }}
+          TESTER_GROUP: ${{ vars.FIREBASE_TESTER_GROUP }}
+          RELEASE_NOTES: ${{ inputs.release_notes || github.ref_name }}
+        run: |
+          if [ -z "$FIREBASE_TOKEN" ] || [ -z "$FIREBASE_APP_ID" ]; then
+            echo "::warning::Faltan FIREBASE_TOKEN (secret) o FIREBASE_APP_ID (variable). El APK quedó en los artefactos del workflow; la distribución a Firebase se omite."
+            exit 0
+          fi
+          npm install -g firebase-tools
+          firebase appdistribution:distribute "$APK_PATH" \
+            --app "$FIREBASE_APP_ID" \
+            --token "$FIREBASE_TOKEN" \
+            --groups "${TESTER_GROUP:-testers}" \
+            --release-notes "$RELEASE_NOTES"
