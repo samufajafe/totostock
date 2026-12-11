@@ -94,7 +94,23 @@ jobs:
             exit 1
           fi
           echo "$GOOGLE_SERVICES_JSON_B64" | base64 -d > google-services.json
-          python3 -m json.tool google-services.json > /dev/null && echo "google-services.json válido"
+          # Verificar que no sea el placeholder del repo (es JSON válido, pero
+          # con project_id falso). Se imprimen solo identificadores públicos.
+          python3 - <<'PY'
+          import json, sys
+          d = json.load(open('google-services.json'))
+          pi = d.get('project_info', {})
+          c = (d.get('client') or [{}])[0]
+          app_id = c.get('client_info', {}).get('mobilesdk_app_id', '')
+          pkg = c.get('client_info', {}).get('android_client_info', {}).get('package_name', '')
+          print(f"project_id={pi.get('project_id')} project_number={pi.get('project_number')}")
+          print(f"mobilesdk_app_id={app_id}")
+          print(f"package_name={pkg}")
+          if 'placeholder' in (pi.get('project_id') or '') or app_id.endswith('0000000000000000000000') or pkg != 'com.ciclobicicletas.inventario':
+              print('::error::El secret GOOGLE_SERVICES_JSON_B64 parece el PLACEHOLDER del repo u otro paquete. Codifica el archivo REAL de Firebase Console: base64 -w0 google-services.json')
+              sys.exit(1)
+          print('google-services.json válido (no placeholder)')
+          PY
 
       - name: Generar proyecto Android (Expo prebuild)
         run: npx expo prebuild --platform android --no-install
