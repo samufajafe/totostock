@@ -158,7 +158,13 @@ jobs:
           FIREBASE_TOKEN: ${{ secrets.FIREBASE_TOKEN }}
           # Preferir la variable; fallback al secreto por si está cargado ahí.
           FIREBASE_APP_ID: ${{ vars.FIREBASE_APP_ID || secrets.FIREBASE_APP_ID }}
+          # Alias EXACTO del grupo (minúsculas, sin espacios; no el Display Name).
+          # Si está vacío NO se inventa ninguno: se sube sin distribuir (antes se
+          # enviaba siempre "testers" y, si ese alias no existía en el proyecto,
+          # Firebase respondía 404 en :distribute ya con el APK subido).
           TESTER_GROUP: ${{ vars.FIREBASE_TESTER_GROUP }}
+          # Alternativa sin grupo: emails de testers separados por comas.
+          TESTER_EMAILS: ${{ vars.FIREBASE_TESTER_EMAILS }}
           RELEASE_NOTES: ${{ inputs.release_notes || github.ref_name }}
         run: |
           if [ -z "$FIREBASE_APP_ID" ]; then
@@ -176,8 +182,38 @@ jobs:
             echo "::warning::Faltan FIREBASE_SERVICE_ACCOUNT_B64 o FIREBASE_TOKEN (secrets). El APK quedó en los artefactos del workflow; la distribución a Firebase se omite."
             exit 0
           fi
+          # FIREBASE_APP_ID es "1:<project_number>:android:<hash>": ese número debe
+          # coincidir con el project_number del google-services.json inyectado
+          # (mismo proyecto Firebase). Si no, los grupos validados serían de otro
+          # proyecto y la distribución volvería a dar 404.
+          APP_PROJECT_NUMBER="$(echo "$FIREBASE_APP_ID" | cut -d: -f2)"
+          GS_PROJECT_NUMBER="$(python3 -c "import json; print(json.load(open('google-services.json'))['project_info']['project_number'])" 2>/dev/null || true)"
+          if [ -n "$GS_PROJECT_NUMBER" ] && [ "$APP_PROJECT_NUMBER" != "$GS_PROJECT_NUMBER" ]; then
+            echo "::error::FIREBASE_APP_ID pertenece al proyecto $APP_PROJECT_NUMBER pero google-services.json (secret GOOGLE_SERVICES_JSON_B64) es del proyecto $GS_PROJECT_NUMBER. Pon en FIREBASE_APP_ID el mobilesdk_app_id de la app Android del mismo proyecto que google-services.json."
+            exit 1
+          fi
+
+          DIST_ARGS=()
+          if [ -n "$TESTER_EMAILS" ]; then
+            DIST_ARGS+=(--testers "$TESTER_EMAILS")
+          fi
+          if [ -n "$TESTER_GROUP" ]; then
+            # Validar el alias ANTES de subir: un grupo inexistente solo se
+            # manifiesta como 404 en :distribute, ya con la release creada.
+            PROJECT_ID="$(python3 -c "import json; print(json.load(open('google-services.json'))['project_info']['project_id'])" 2>/dev/null || true)"
+            GROUPS_FILE="$RUNNER_TEMP/groups.json"
+            if ! firebase appdistribution:groups:list --project "$PROJECT_ID" "${TOKEN_ARGS[@]}" --json > "$GROUPS_FILE" 2>/dev/null; then
+              echo "::error::No se pudieron listar los grupos de App Distribution del proyecto $PROJECT_ID. Revisa los permisos de la credencial (FIREBASE_TOKEN caducado o service account sin rol en el proyecto)."
+              exit 1
+            fi
+            python3 .github/scripts/check-tester-groups.py "$GROUPS_FILE" "$TESTER_GROUP" || exit 1
+            DIST_ARGS+=(--groups "$TESTER_GROUP")
+          fi
+          if [ -z "$TESTER_GROUP" ] && [ -z "$TESTER_EMAILS" ]; then
+            echo "::warning::Sin FIREBASE_TESTER_GROUP ni FIREBASE_TESTER_EMAILS: la release se sube a Firebase pero no se distribuye a nadie. Configura una de las dos variables o distribuye a mano desde Firebase Console."
+          fi
           firebase appdistribution:distribute "$APK_PATH" \
             --app "$FIREBASE_APP_ID" \
             "${TOKEN_ARGS[@]}" \
-            --groups "${TESTER_GROUP:-testers}" \
+            "${DIST_ARGS[@]}" \
             --release-notes "$RELEASE_NOTES"
