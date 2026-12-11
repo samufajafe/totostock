@@ -118,18 +118,31 @@ jobs:
 
       - name: Distribuir con Firebase App Distribution
         env:
+          # Método recomendado (sin expiración): clave JSON de cuenta de servicio en base64.
+          # Alternativa legacy: FIREBASE_TOKEN de `firebase login:ci --interactive`.
+          FIREBASE_SERVICE_ACCOUNT_B64: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_B64 }}
           FIREBASE_TOKEN: ${{ secrets.FIREBASE_TOKEN }}
           FIREBASE_APP_ID: ${{ vars.FIREBASE_APP_ID }}
           TESTER_GROUP: ${{ vars.FIREBASE_TESTER_GROUP }}
           RELEASE_NOTES: ${{ inputs.release_notes || github.ref_name }}
         run: |
-          if [ -z "$FIREBASE_TOKEN" ] || [ -z "$FIREBASE_APP_ID" ]; then
-            echo "::warning::Faltan FIREBASE_TOKEN (secret) o FIREBASE_APP_ID (variable). El APK quedó en los artefactos del workflow; la distribución a Firebase se omite."
+          if [ -z "$FIREBASE_APP_ID" ]; then
+            echo "::warning::Falta la variable FIREBASE_APP_ID. El APK quedó en los artefactos del workflow; la distribución a Firebase se omite."
             exit 0
           fi
           npm install -g firebase-tools
+          TOKEN_ARGS=()
+          if [ -n "$FIREBASE_SERVICE_ACCOUNT_B64" ]; then
+            echo "$FIREBASE_SERVICE_ACCOUNT_B64" | base64 -d > "$RUNNER_TEMP/firebase-sa.json"
+            export GOOGLE_APPLICATION_CREDENTIALS="$RUNNER_TEMP/firebase-sa.json"
+          elif [ -n "$FIREBASE_TOKEN" ]; then
+            TOKEN_ARGS=(--token "$FIREBASE_TOKEN")
+          else
+            echo "::warning::Faltan FIREBASE_SERVICE_ACCOUNT_B64 o FIREBASE_TOKEN (secrets). El APK quedó en los artefactos del workflow; la distribución a Firebase se omite."
+            exit 0
+          fi
           firebase appdistribution:distribute "$APK_PATH" \
             --app "$FIREBASE_APP_ID" \
-            --token "$FIREBASE_TOKEN" \
+            "${TOKEN_ARGS[@]}" \
             --groups "${TESTER_GROUP:-testers}" \
             --release-notes "$RELEASE_NOTES"
