@@ -125,23 +125,23 @@ jobs:
           if [ -n "$KEYSTORE_B64" ] && [ -n "$KEYSTORE_PASSWORD" ]; then
             echo "$KEYSTORE_B64" | base64 -d > android/app/release.jks
             python3 .github/scripts/configure-signing.py
-            echo "APK_MODE=release" >> "$GITHUB_ENV"
           else
-            echo "::warning::Sin keystore en secrets: se compila APK debug (válido para pruebas; cada build tendrá firma distinta y pedirá desinstalar la anterior)."
-            echo "APK_MODE=debug" >> "$GITHUB_ENV"
+            # Sin keystore propio se compila release firmada con la clave debug del
+            # template de Expo (buildType release ya la usa por defecto). Release,
+            # a diferencia de debug, embebe el bundle JS: el APK funciona solo,
+            # sin Metro corriendo. assembleDebug distribuido por Firebase falla al
+            # abrir con "Unable to load script ... bundle ... packaged correctly".
+            echo "::warning::Sin keystore en secrets: se compila APK release firmada con la clave debug del template (sirve para testers en Firebase; no es la firma definitiva. Al añadir un keystore real la firma cambiará y habrá que desinstalar la app en los teléfonos)."
           fi
 
+      # Siempre release: con keystore real si está configurado, si no con la firma
+      # debug del template. Nunca assembleDebug para distribuir: no lleva el JS.
       - name: Compilar APK
         working-directory: android
         run: |
           chmod +x gradlew
-          if [ "$APK_MODE" = "release" ]; then
-            ./gradlew assembleRelease --no-daemon -Dorg.gradle.jvmargs="-Xmx3g"
-            echo "APK_PATH=android/app/build/outputs/apk/release/app-release.apk" >> "$GITHUB_ENV"
-          else
-            ./gradlew assembleDebug --no-daemon -Dorg.gradle.jvmargs="-Xmx3g"
-            echo "APK_PATH=android/app/build/outputs/apk/debug/app-debug.apk" >> "$GITHUB_ENV"
-          fi
+          ./gradlew assembleRelease --no-daemon -Dorg.gradle.jvmargs="-Xmx3g"
+          echo "APK_PATH=android/app/build/outputs/apk/release/app-release.apk" >> "$GITHUB_ENV"
 
       - name: Guardar APK como artefacto del workflow
         uses: actions/upload-artifact@v4
